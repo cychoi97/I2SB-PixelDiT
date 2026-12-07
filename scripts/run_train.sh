@@ -1,9 +1,9 @@
 #!/bin/bash
 # ============================================================
-# i2sb_v2_pixeldit: Full Multi-Domain CT Restoration
-# Architecture : PixDiT (hidden=768, depth=12, patch_size=16)
+# i2sb_pixeldit_multidomain: Full Multi-Domain CT Restoration
+# Architecture : PixDiT-Base (hidden=768, depth=12, patch_size=16)
 # Conditioning : NoiseAdaptiveMultiDomainEmbedder (embedding_mode)
-# Extra loss   : DINOv2 feature matching (REPA-style cosine)
+# Extra loss   : Target-Conditioned FD-Loss (DINOv2) + Charbonnier Loss
 #
 # Domains:
 #   dose   : [Quarter (0), Full (1)]
@@ -13,9 +13,12 @@
 #   (Quarter,B45f) → (Quarter,B30f)   kernel conversion
 #   (Quarter,B60f) → (Quarter,B30f)   kernel conversion
 #   (Quarter,B60f) → (Quarter,B45f)   kernel conversion
+#   (Full,B45f)    → (Full,B30f)      kernel conversion
+#   (Full,B60f)    → (Full,B30f)      kernel conversion
+#   (Full,B60f)    → (Full,B45f)      kernel conversion
 #   (Quarter,B30f) → (Full,B30f)      denoising
-#   (Quarter,B45f) → (Full,B45f)      densising
-#   (Quarter,B60f) → (Full,B60f)      densising
+#   (Quarter,B45f) → (Full,B45f)      denoising
+#   (Quarter,B60f) → (Full,B60f)      denoising
 #
 # PixelDiT architecture:
 #   patch-level depth N: 12 (base), 22 (large), 26 (xlarge)
@@ -38,7 +41,7 @@ DATASET_DIR="/workspace/changyong/07.LDCT2NDCT/data/changyong_dataset"
 #     --dry-run
 
 # ================================================================
-# Ablation Study Training Scripts (3-step ladder: I2SB only)
+# Ablation Study Training Scripts (6-Step Progressive Ablation Ladder)
 # ================================================================
 # Common shared arguments for all ablation steps:
 ABLATION_COMMON="\
@@ -50,17 +53,17 @@ ABLATION_COMMON="\
     --clip-denoise \
     --cond-x1 \
     --batch-size         64 \
-    --microbatch         1 \
+    --microbatch         4 \
     --num-itr            200000 \
     --lr                 1e-4 \
     --lr-gamma           0.99 \
     --lr-step            1000 \
     --ema                0.99 \
-    --hidden-size        1024 \
+    --hidden-size        768 \
     --pixel-hidden-size  16 \
-    --patch-depth        22 \
-    --pixel-depth        4 \
-    --num-groups         16 \
+    --patch-depth        12 \
+    --pixel-depth        2 \
+    --num-groups         12 \
     --patch-size         16"
 
 # ---------------------------------------------------------------
@@ -71,22 +74,17 @@ ABLATION_COMMON="\
 #     --master-port        4571 \
 #     --embedding-mode     base \
 #     --feat-loss-weight   0.0 \
-#     --name               step1_PixelDiT-L_i2sb_base_${GPU_NAME} \
-#     --ckpt               step1_PixelDiT-L_i2sb_base_${GPU_NAME} \
-#     --start-itr          60000
+#     --name               step1_i2sb_base_${GPU_NAME}
 
 # ---------------------------------------------------------------
 # Step 2: + Cross embedding (without REPA loss)
 # ---------------------------------------------------------------
-python train.py \
-    ${ABLATION_COMMON} \
-    --master-port        4572 \
-    --embedding-mode     base_cross \
-    --feat-loss-weight   0.0 \
-    --dino-model         dinov2_vitb14 \
-    --name               step2_PixelDiT-L_i2sb_base_cross_${GPU_NAME} \
-    --ckpt               step2_PixelDiT-L_i2sb_base_cross_${GPU_NAME} \
-    --start-itr          60000
+# python train.py \
+#     ${ABLATION_COMMON} \
+#     --master-port        4572 \
+#     --embedding-mode     base_cross \
+#     --feat-loss-weight   0.0 \
+#     --name               step2_i2sb_base_cross_${GPU_NAME}
 
 # ---------------------------------------------------------------
 # Step 3: + Noise adaptive embedding (I2SB + base_cross_noise)
@@ -97,10 +95,7 @@ python train.py \
 #     --embedding-mode     base_cross_noise \
 #     --noise-feat-dim     20 \
 #     --feat-loss-weight   0.0 \
-#     --dino-model         dinov2_vitb14 \
-#     --name               step3_i2sb_base_cross_noise_${GPU_NAME} \
-#     --ckpt               step3_i2sb_base_cross_noise_${GPU_NAME} \
-#     --start-itr          160000
+#     --name               step3_i2sb_base_cross_noise_${GPU_NAME}
 
 # ================================================================
 # [PREREQUISITE] Compute FD-Loss reference statistics (run ONCE)
@@ -123,12 +118,10 @@ python train.py \
 #       --output      data/fd_stats/target_5domains_dinov2b14.npz
 
 # ---------------------------------------------------------------
-# Step 4: + Target-Conditioned FD-Loss (I2SB + base_cross_noise, NO REPA)
-#   - REPA is disabled (--feat-loss-weight 0.0) to preserve PSNR/SSIM
-#   - Target-Conditioned FD-Loss aligns each sample to its specific target domain
-#   - 5 target domains (Full_B30f, Full_B45f, Full_B60f, Quarter_B30f, Quarter_B45f)
-#   - EMA stats mode (fd_ema_beta=0.999 as in official paper)
-#   - --fd-eigvalsh: ~8x faster covariance trace computation
+# Step 4: + Target-Conditioned FD-Loss only (I2SB + base_cross_noise)
+#   - Target-Conditioned FD-Loss across 5 target domains (EMA mode)
+#   - Applied uniformly over all timesteps (no truncation: --fd-max-t 1000)
+#   - Drastic improvement in FID/FRD, slight decrease in PSNR/SSIM
 # ---------------------------------------------------------------
 # Option A: Train from scratch with FD-Loss
 # python train.py \
@@ -140,6 +133,7 @@ python train.py \
 #     --dino-model         dinov2_vitb14 \
 #     --fd-loss-weight     1.0 \
 #     --fd-loss-interval   1 \
+#     --fd-max-t           1000 \
 #     --fd-stats-path      data/fd_stats/target_5domains_dinov2b14.npz \
 #     --fd-ema-beta        0.999 \
 #     --fd-eigvalsh \
@@ -156,6 +150,7 @@ python train.py \
 #     --dino-model         dinov2_vitb14 \
 #     --fd-loss-weight     1.0 \
 #     --fd-loss-interval   1 \
+#     --fd-max-t           1000 \
 #     --fd-stats-path      data/fd_stats/target_5domains_dinov2b14.npz \
 #     --fd-ema-beta        0.999 \
 #     --fd-eigvalsh \
@@ -163,4 +158,55 @@ python train.py \
 #     --ckpt               step3_i2sb_base_cross_noise_${GPU_NAME} \
 #     --start-itr          200000 \
 #     --num-itr            250000 \
-#     --name               step4_i2sb_fd_base_cross_noise_${GPU_NAME}
+#     --name               step4_i2sb_base_cross_noise_fd1.0_${GPU_NAME}
+
+# ---------------------------------------------------------------
+# Step 5: + Timestep Truncation (--fd-max-t 500)
+#   - Restrict FD-Loss to t <= 500 (aligned with NFE=2 final evaluation)
+#   - t > 500 relies solely on diffusion MSE loss to preserve anatomy & HU
+# ---------------------------------------------------------------
+# python train.py \
+#     ${ABLATION_COMMON} \
+#     --master-port        4575 \
+#     --embedding-mode     base_cross_noise \
+#     --noise-feat-dim     20 \
+#     --feat-loss-weight   0.0 \
+#     --dino-model         dinov2_vitb14 \
+#     --fd-loss-weight     0.1 \
+#     --fd-loss-interval   1 \
+#     --fd-max-t           500 \
+#     --fd-stats-path      data/fd_stats/target_5domains_dinov2b14.npz \
+#     --fd-ema-beta        0.999 \
+#     --fd-eigvalsh \
+#     --fd-norm-eps        0.01 \
+#     --ckpt               step3_i2sb_base_cross_noise_${GPU_NAME} \
+#     --start-itr          200000 \
+#     --num-itr            250000 \
+#     --name               step5_i2sb_base_cross_noise_fd0.1_maxt500_${GPU_NAME}
+
+# ---------------------------------------------------------------
+# Step 6: + Charbonnier Loss (--fd-loss-weight 0.01, --fd-max-t 500, --charb-loss-weight 1.0, --charb-max-t 1000)
+#   - Direct pixel reconstruction loss on predicted x0 to boost PSNR/SSIM
+#   - Combined with Target-Conditioned FD-Loss (--fd-max-t 500)
+#   - Balances perceptual distribution (FID/FRD) and pixel fidelity (PSNR/SSIM)
+# ---------------------------------------------------------------
+python train.py \
+    ${ABLATION_COMMON} \
+    --master-port        4577 \
+    --embedding-mode     base_cross_noise \
+    --noise-feat-dim     20 \
+    --feat-loss-weight   0.0 \
+    --dino-model         dinov2_vitb14 \
+    --fd-loss-weight     0.01 \
+    --fd-loss-interval   1 \
+    --fd-max-t           500 \
+    --charb-loss-weight  1.0 \
+    --charb-max-t        1000 \
+    --fd-stats-path      data/fd_stats/target_5domains_dinov2b14.npz \
+    --fd-ema-beta        0.999 \
+    --fd-eigvalsh \
+    --fd-norm-eps        0.01 \
+    --ckpt               step3_i2sb_base_cross_noise_${GPU_NAME} \
+    --start-itr          200000 \
+    --num-itr            250000 \
+    --name               step6_i2sb_base_cross_noise_fd0.01_maxt500_charb1.0_maxt1000_${GPU_NAME}

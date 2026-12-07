@@ -9,7 +9,7 @@
 # ============================================================
 
 DATASET_DIR="/workspace/changyong/07.LDCT2NDCT/data/changyong_dataset"
-CKPT_NAME="step4_i2sb_fd_base_cross_noise_RTX3090"
+CKPT_NAME="step6_i2sb_base_cross_noise_fd0.01_maxt500_charb1.0_maxt1000_RTX3090"
 LOAD_ITR=250000
 NFE=2
 

@@ -110,6 +110,16 @@ def create_training_options():
                         help="Use fast eigvalsh mode (~8x faster); requires precomputing σ_ref^{1/2}.")
     parser.add_argument("--fd-norm-eps",        type=float, default=0.01,
                         help="Epsilon for FD-Loss normalisation: loss = FD / (FD + eps) → [0, 1) (default: 0.01).")
+    parser.add_argument("--fd-max-t",           type=int,   default=500,
+                        help="Maximum timestep step index (inclusive) to apply FD-Loss. Timesteps > fd_max_t rely solely on diffusion MSE loss (default: 500).")
+
+    # --------------- Charbonnier pixel reconstruction loss ---------------
+    parser.add_argument("--charb-loss-weight",  type=float, default=0.0,
+                        help="Weight for Charbonnier pixel reconstruction loss on predicted x0. Set 0 to disable.")
+    parser.add_argument("--charb-max-t",        type=int,   default=500,
+                        help="Maximum timestep step index (inclusive) to apply Charbonnier loss (default: 500).")
+    parser.add_argument("--charb-eps",          type=float, default=1e-3,
+                        help="Epsilon parameter for Charbonnier loss: sqrt((x - y)^2 + eps^2) (default: 1e-3).")
 
     # --------------- optimizer and loss ---------------
     parser.add_argument("--batch-size",         type=int,   default=16)

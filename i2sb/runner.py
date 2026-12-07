@@ -519,7 +519,8 @@ class Runner(object):
                         )
                     log.info(
                         f"[FD-Loss] Initialized Target-Conditioned MultiDomainFeatureQueue: "
-                        f"domains={domain_keys}, ema_beta={fd_ema_beta}, feat_dim={fd_feat_dim}"
+                        f"domains={domain_keys}, ema_beta={fd_ema_beta}, feat_dim={fd_feat_dim}, "
+                        f"max_t={getattr(opt, 'fd_max_t', 500)}"
                     )
                 else:
                     # Single-domain fallback mode
@@ -539,7 +540,8 @@ class Runner(object):
                         log.info("[FD-Loss] Precomputed σ_ref^{1/2} for single-domain mode.")
                     log.info(
                         f"[FD-Loss] Initialized single-domain FeatureQueue: "
-                        f"ema_beta={fd_ema_beta}, feat_dim={fd_feat_dim}"
+                        f"ema_beta={fd_ema_beta}, feat_dim={fd_feat_dim}, "
+                        f"max_t={getattr(opt, 'fd_max_t', 500)}"
                     )
 
                 # Restore queue state from checkpoint if available
@@ -552,6 +554,14 @@ class Runner(object):
                             log.info("[FD-Loss] Restored FeatureQueue state from checkpoint.")
                         except Exception as e:
                             log.warning(f"[FD-Loss] Could not restore fd_queue from checkpoint ({e}).")
+
+        # ---- Charbonnier pixel reconstruction loss ----
+        charb_w = getattr(opt, 'charb_loss_weight', 0.0)
+        if charb_w > 0.0:
+            log.info(
+                f"[Charb-Loss] Enabled Charbonnier pixel reconstruction loss: "
+                f"weight={charb_w}, max_t={getattr(opt, 'charb_max_t', 500)}, eps={getattr(opt, 'charb_eps', 1e-3)}"
+            )
 
     # ------------------------------------------------------------------
     # Label computation
@@ -756,63 +766,95 @@ class Runner(object):
                 fd_w_cur        = getattr(opt, 'fd_loss_weight',   0.0)
                 fd_interval_cur = getattr(opt, 'fd_loss_interval', 1)
                 fd_norm_eps     = getattr(opt, 'fd_norm_eps',       0.01)
+                fd_max_t        = getattr(opt, 'fd_max_t',          500)
+
+                cls_feat_valid = None
+                valid_domain_keys = None
 
                 if (self.fd_queue is not None
                         and fd_w_cur > 0.0
                         and it % fd_interval_cur == 0):
 
-                    # Compute predicted x0 (restored CT image) from current step.
-                    # pred_x0 carries gradients via pred → net → model parameters.
-                    pred_x0 = self.compute_pred_x0(
-                        step, xt, pred.detach() if not xt.requires_grad else pred,
-                        clip_denoise=opt.clip_denoise,
-                    )
-                    # Re-derive pred_x0 with gradient from pred
-                    std_fwd = self.diffusion.get_std_fwd(step, xdim=xt.shape[1:])
-                    pred_x0_grad = xt.detach() - std_fwd * pred  # gradient through pred
-                    if opt.clip_denoise:
-                        # clamp preserves gradient (straight-through-style)
-                        pred_x0_grad = pred_x0_grad.clamp(-1.0, 1.0)
+                    # Timestep hard truncation: only compute FD-loss for samples with step <= fd_max_t.
+                    # Samples at t > fd_max_t rely solely on diffusion MSE loss to preserve PSNR/SSIM.
+                    step_dev = step.to(opt.device)
+                    valid_mask = (step_dev <= fd_max_t)
 
-                    # Convert [-1, 1] → [0, 1] for DINOv2
-                    pred_x0_01 = (pred_x0_grad + 1.0) / 2.0
+                    if valid_mask.any():
+                        xt_valid = xt[valid_mask]
+                        step_valid = step[valid_mask.cpu()]
+                        pred_valid = pred[valid_mask]
 
-                    # Extract DINOv2 CLS features WITH gradient flow
-                    cls_feat = self._extract_fd_features(pred_x0_01)  # [B, D]
+                        std_fwd_valid = self.diffusion.get_std_fwd(step_valid, xdim=xt.shape[1:])
+                        pred_x0_grad = xt_valid.detach() - std_fwd_valid * pred_valid
+                        if opt.clip_denoise:
+                            pred_x0_grad = pred_x0_grad.clamp(-1.0, 1.0)
 
-                    if getattr(self, 'is_multi_fd', False):
-                        sample_domain_keys = [
-                            f"{DOSE_ID_TO_NAME[int(td)]}_{KERNEL_ID_TO_NAME[int(tk)]}"
-                            for td, tk in zip(trg_dose.cpu(), trg_kernel.cpu())
-                        ]
-                        loss_fd, _ = self.fd_queue.compute_target_fd_loss(
-                            cls_feat=cls_feat,
-                            sample_domain_keys=sample_domain_keys,
-                            ref_stats=self.fd_ref_stats,
-                            ref_sigma_sqrt=self.fd_sigma_ref_sqrt,
-                            norm_eps=fd_norm_eps,
-                        )
-                    else:
-                        # Single-domain fallback
-                        mu_gen, sigma_gen = self.fd_queue.build_feats_stats(cls_feat)
-                        loss_fd_raw = compute_frechet_distance_loss(
-                            self.fd_mu_ref, self.fd_sigma_ref,
-                            mu=mu_gen, sigma=sigma_gen,
-                            sigma_ref_sqrt=self.fd_sigma_ref_sqrt,
-                        )
-                        loss_fd = loss_fd_raw / (loss_fd_raw.detach() + fd_norm_eps)
+                        pred_x0_01 = (pred_x0_grad + 1.0) / 2.0
 
-                loss = loss_diff + feat_w * loss_feat + fd_w_cur * loss_fd
+                        # Extract DINOv2 CLS features WITH gradient flow (only for valid samples)
+                        cls_feat_valid = self._extract_fd_features(pred_x0_01)  # [B_valid, D]
+
+                        if getattr(self, 'is_multi_fd', False):
+                            valid_indices = torch.nonzero(valid_mask, as_tuple=False).squeeze(-1).tolist()
+                            if isinstance(valid_indices, int):
+                                valid_indices = [valid_indices]
+                            valid_domain_keys = [
+                                f"{DOSE_ID_TO_NAME[int(trg_dose[i].cpu())]}_{KERNEL_ID_TO_NAME[int(trg_kernel[i].cpu())]}"
+                                for i in valid_indices
+                            ]
+                            loss_fd, _ = self.fd_queue.compute_target_fd_loss(
+                                cls_feat=cls_feat_valid,
+                                sample_domain_keys=valid_domain_keys,
+                                ref_stats=self.fd_ref_stats,
+                                ref_sigma_sqrt=self.fd_sigma_ref_sqrt,
+                                norm_eps=fd_norm_eps,
+                            )
+                        else:
+                            # Single-domain fallback
+                            mu_gen, sigma_gen = self.fd_queue.build_feats_stats(cls_feat_valid)
+                            loss_fd_raw = compute_frechet_distance_loss(
+                                self.fd_mu_ref, self.fd_sigma_ref,
+                                mu=mu_gen, sigma=sigma_gen,
+                                sigma_ref_sqrt=self.fd_sigma_ref_sqrt,
+                            )
+                            loss_fd = loss_fd_raw / (loss_fd_raw.detach() + fd_norm_eps)
+
+                # ===== Charbonnier Loss: direct pixel reconstruction loss on predicted x0 =====
+                loss_charb = torch.tensor(0.0, device=opt.device)
+                charb_w_cur = getattr(opt, 'charb_loss_weight', 0.0)
+                charb_max_t = getattr(opt, 'charb_max_t',       500)
+                charb_eps   = getattr(opt, 'charb_eps',         1e-3)
+
+                if charb_w_cur > 0.0:
+                    step_dev = step.to(opt.device)
+                    charb_mask = (step_dev <= charb_max_t)
+                    if charb_mask.any():
+                        xt_c = xt[charb_mask]
+                        x0_c = x0[charb_mask]
+                        step_c = step[charb_mask.cpu()]
+                        pred_c = pred[charb_mask]
+
+                        std_fwd_c = self.diffusion.get_std_fwd(step_c, xdim=xt.shape[1:])
+                        pred_x0_c = xt_c.detach() - std_fwd_c * pred_c
+                        if opt.clip_denoise:
+                            pred_x0_c = pred_x0_c.clamp(-1.0, 1.0)
+
+                        diff = pred_x0_c - x0_c
+                        loss_charb = torch.mean(torch.sqrt(diff * diff + charb_eps * charb_eps))
+
+                loss = loss_diff + feat_w * loss_feat + fd_w_cur * loss_fd + charb_w_cur * loss_charb
                 loss.backward()
 
-                # Update FD queue with detached features AFTER backward
+                # Update FD queue with detached features AFTER backward (only for valid samples)
                 if (self.fd_queue is not None
                         and fd_w_cur > 0.0
-                        and it % fd_interval_cur == 0):
+                        and it % fd_interval_cur == 0
+                        and cls_feat_valid is not None):
                     if getattr(self, 'is_multi_fd', False):
-                        self.fd_queue.enqueue(cls_feat.detach(), sample_domain_keys)
+                        self.fd_queue.enqueue(cls_feat_valid.detach(), valid_domain_keys)
                     else:
-                        self.fd_queue.enqueue(cls_feat.detach())
+                        self.fd_queue.enqueue(cls_feat_valid.detach())
 
             optimizer.step()
             ema.update()
@@ -823,13 +865,14 @@ class Runner(object):
             vram_alloc = torch.cuda.memory_allocated(opt.device) / (1024 ** 3)
             vram_reserved = torch.cuda.memory_reserved(opt.device) / (1024 ** 3)
             log.info(
-                "train_it {}/{} | lr:{} | loss_diff:{} | loss_feat:{} | loss_fd:{} | loss:{} | VRAM:{:.2f}GB (reserved:{:.2f}GB)".format(
+                "train_it {}/{} | lr:{} | loss_diff:{} | loss_feat:{} | loss_fd:{} | loss_charb:{} | loss:{} | VRAM:{:.2f}GB (reserved:{:.2f}GB)".format(
                     1 + it,
                     opt.num_itr,
                     "{:.2e}".format(optimizer.param_groups[0]['lr']),
                     "{:+.4f}".format(loss_diff.item()),
                     "{:+.4f}".format(loss_feat.item()),
                     "{:+.4f}".format(loss_fd.item()),
+                    "{:+.4f}".format(loss_charb.item()),
                     "{:+.4f}".format(loss.item()),
                     vram_alloc,
                     vram_reserved,
@@ -840,6 +883,7 @@ class Runner(object):
                 self.writer.add_scalar(it, 'loss/diff',  loss_diff.detach())
                 self.writer.add_scalar(it, 'loss/feat',  loss_feat.detach())
                 self.writer.add_scalar(it, 'loss/fd',    loss_fd.detach())
+                self.writer.add_scalar(it, 'loss/charb', loss_charb.detach())
 
             if it % 5000 == 0 or it == opt.num_itr:
                 if opt.global_rank == 0:

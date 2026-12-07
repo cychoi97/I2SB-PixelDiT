@@ -12,9 +12,9 @@ Directory structure expected:
 
 Usage:
     python evaluate_metrics.py \
-        --results_dir rests \
-        --experiment_name multidomain_PixelDiT-L_feat0.5_RTX3090 \
-        --samples_dir samples_nfe2_clip_iter150000
+        --results_dir results \
+        --experiment_name step6_i2sb_base_cross_noise_fd0.1_maxt500_charb0.2_maxt1000_RTX3090 \
+        --samples_dir samples_corrected_nfe2_clip_iter250000
 """
 
 import os
@@ -238,8 +238,8 @@ def evaluate(args):
             "frd": task_frd,
         })
         
-        print(f"  [RESULT] PSNR={np.mean(task_psnr_list):.3f}±{np.std(task_psnr_list):.3f}  "
-              f"SSIM={np.mean(task_ssim_list):.3f}±{np.std(task_ssim_list):.3f}  "
+        print(f"  [RESULT] PSNR={np.mean(task_psnr_list):.2f}±{np.std(task_psnr_list):.2f}  "
+              f"SSIM={np.mean(task_ssim_list):.4f}±{np.std(task_ssim_list):.4f}  "
               f"FID={task_fid:.3f}  FRD={task_frd:.3f}")
               
         # --- Qualitative Visual Inspection (Save Grid) ---
@@ -344,10 +344,25 @@ def evaluate(args):
     for rec in all_task_records:
         print(f"{rec['task']:<35} "
               f"{rec['num_slices']:>8d} "
-              f"{rec['psnr_mean']:>8.3f}±{rec['psnr_std']:<8.3f} "
-              f"{rec['ssim_mean']:>8.3f}±{rec['ssim_std']:<8.3f} "
+              f"{rec['psnr_mean']:>8.2f}±{rec['psnr_std']:<8.2f} "
+              f"{rec['ssim_mean']:>8.4f}±{rec['ssim_std']:<8.4f} "
               f"{rec['fid']:>10.3f} "
               f"{rec['frd']:>10.3f}")
+    
+    if len(all_task_records) > 1:
+        avg_psnr = np.mean([r['psnr_mean'] for r in all_task_records])
+        avg_ssim = np.mean([r['ssim_mean'] for r in all_task_records])
+        valid_fids = [r['fid'] for r in all_task_records if not np.isnan(r['fid'])]
+        valid_frds = [r['frd'] for r in all_task_records if not np.isnan(r['frd'])]
+        avg_fid_str = f"{np.mean(valid_fids):>10.3f}" if valid_fids else f"{'nan':>10}"
+        avg_frd_str = f"{np.mean(valid_frds):>10.3f}" if valid_frds else f"{'nan':>10}"
+        print(f"{'-'*105}")
+        print(f"{'Average (All Tasks)':<35} "
+              f"{sum(r['num_slices'] for r in all_task_records):>8d} "
+              f"{avg_psnr:>8.2f}         "
+              f"{avg_ssim:>8.4f}         "
+              f"{avg_fid_str} "
+              f"{avg_frd_str}")
     
     print(f"\n[DONE] All results saved to: {output_dir}")
     return df_slice, df_task
