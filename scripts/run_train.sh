@@ -19,6 +19,7 @@
 #   (Quarter,B30f) → (Full,B30f)      denoising
 #   (Quarter,B45f) → (Full,B45f)      denoising
 #   (Quarter,B60f) → (Full,B60f)      denoising
+#   (Quarter,B60f) → (Full,B30f)      joint denoising + kernel conversion
 #
 # PixelDiT architecture:
 #   patch-level depth N: 12 (base), 22 (large), 26 (xlarge)

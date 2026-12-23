@@ -132,8 +132,11 @@ def evaluate(args):
     print("[INFO] Loading Inception v3 for FID computation...")
     inception_extractor = InceptionFeatureExtractor(device=device, batch_size=args.batch_size)
     
-    # Discover all tasks
-    task_dirs = sorted([d for d in os.listdir(base_path) if os.path.isdir(os.path.join(base_path, d))])
+    # Discover all tasks (ignore evaluation_results output directory)
+    task_dirs = sorted([
+        d for d in os.listdir(base_path)
+        if os.path.isdir(os.path.join(base_path, d)) and d != "evaluation_results"
+    ])
     
     # Filter tasks if specified
     if args.tasks:

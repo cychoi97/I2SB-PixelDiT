@@ -64,7 +64,7 @@ _KERNEL_ALIASES: dict[str, list[str]] = {
     "B60f": ["Br59d"],
 }
 
-# The 5 standard target domains across the 9 multi-domain CT conversion tasks
+# The 5 standard target domains across the 10 multi-domain CT conversion tasks
 DEFAULT_TARGET_DOMAINS = [
     ("Full", "B30f"),
     ("Full", "B45f"),

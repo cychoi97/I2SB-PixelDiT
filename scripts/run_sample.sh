@@ -14,13 +14,13 @@ LOAD_ITR=250000
 NFE=2
 
 # ---------------------------------------------------------------
-# Sample: all 9 default pairs (I2SB DDPM)
+# Sample: all 10 default pairs (I2SB DDPM)
 # ---------------------------------------------------------------
 python sample.py \
     --dataset-dir   ${DATASET_DIR} \
     --ckpt          ${CKPT_NAME} \
     --load-itr      ${LOAD_ITR} \
-    --pair-defs     "Quarter,B45f:Quarter,B30f" "Quarter,B60f:Quarter,B30f" "Quarter,B60f:Quarter,B45f" "Full,B45f:Full,B30f" "Full,B60f:Full,B30f" "Full,B60f:Full,B45f" "Quarter,B30f:Full,B30f" "Quarter,B45f:Full,B45f" "Quarter,B60f:Full,B60f" \
+    --pair-defs     "Quarter,B45f:Quarter,B30f" "Quarter,B60f:Quarter,B30f" "Quarter,B60f:Quarter,B45f" "Full,B45f:Full,B30f" "Full,B60f:Full,B30f" "Full,B60f:Full,B45f" "Quarter,B30f:Full,B30f" "Quarter,B45f:Full,B45f" "Quarter,B60f:Full,B60f" "Quarter,B60f:Full,B30f" \
     --n-gpu-per-node 1 \
     --batch-size    1 \
     --nfe           ${NFE} \
@@ -47,6 +47,20 @@ python sample.py \
 #     --ckpt          ${CKPT_NAME} \
 #     --load-itr      ${LOAD_ITR} \
 #     --pair-defs     "Quarter,B30f:Full,B30f" \
+#     --n-gpu-per-node 1 \
+#     --batch-size    1 \
+#     --nfe           ${NFE} \
+#     --clip-denoise
+
+# ---------------------------------------------------------------
+# Sample: joint denoising + kernel conversion only
+# (useful for zero-shot evaluation on previously trained 9-task checkpoints)
+# ---------------------------------------------------------------
+# python sample.py \
+#     --dataset-dir   ${DATASET_DIR} \
+#     --ckpt          ${CKPT_NAME} \
+#     --load-itr      ${LOAD_ITR} \
+#     --pair-defs     "Quarter,B60f:Full,B30f" \
 #     --n-gpu-per-node 1 \
 #     --batch-size    1 \
 #     --nfe           ${NFE} \

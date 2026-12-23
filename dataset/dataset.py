@@ -46,8 +46,9 @@ NUM_KERNEL_ATTRS = len(KERNEL_ATTRS)
 # ===========================================================================
 # DEFAULT_PAIRS — (src_dose, src_kernel, trg_dose, trg_kernel)
 #
-# Each entry defines a conversion direction where exactly ONE domain changes
-# and the other stays fixed.  This is the default set of pairs used when
+# Each entry defines a conversion direction: single-domain conversions
+# (kernel conversion or denoising) and the joint cross-domain conversion
+# (Quarter,B60f -> Full,B30f). This is the default set of pairs used when
 # --pair-defs is not specified on the command line.
 #
 # Unified directory layout (for ALL tasks):
@@ -65,6 +66,8 @@ DEFAULT_PAIRS = [
     ("Quarter", "B30f", "Full", "B30f"),
     ("Quarter", "B45f", "Full", "B45f"),
     ("Quarter", "B60f", "Full", "B60f"),
+    # --- Joint denoising + kernel conversion (both dose and kernel change) ---
+    ("Quarter", "B60f", "Full", "B30f"),
 ]
 
 

@@ -67,9 +67,9 @@ Kernel aliases (clinically equivalent):
   B30f ≡ Br36d (Soft/Standard)  |  B45f ≡ Br49d (Medium)  |  B60f ≡ Br59d (Sharp/High-frequency)
 ```
 
-### 9 Default Conversion Tasks & 5 Target Domains
+### 10 Default Conversion Tasks & 5 Target Domains
 
-The 9 paired tasks map directly into **5 distinct target domains**:
+The 10 paired tasks map directly into **5 distinct target domains**:
 
 | Source → Target | Task Type | Target Domain ($T_k$) | Characteristics |
 |---|---|---|---|
@@ -82,6 +82,7 @@ The 9 paired tasks map directly into **5 distinct target domains**:
 | Full,B60f → Full,B45f | Kernel conversion | `Full_B45f` | Medium kernel, low noise (NDCT) |
 | Quarter,B45f → Full,B45f | Denoising | `Full_B45f` | Medium kernel, low noise (NDCT) |
 | Quarter,B60f → Full,B60f | Denoising | `Full_B60f` | Sharp kernel, low noise (NDCT) |
+| Quarter,B60f → Full,B30f | Joint denoising + kernel conversion | `Full_B30f` | Standard soft kernel, low noise (NDCT) |
 
 ---
 
@@ -378,7 +379,7 @@ python sample.py \
     --load-itr       250000 \
     --pair-defs      "Quarter,B45f:Quarter,B30f" "Quarter,B60f:Quarter,B30f" "Quarter,B60f:Quarter,B45f" \
                      "Full,B45f:Full,B30f" "Full,B60f:Full,B30f" "Full,B60f:Full,B45f" \
-                     "Quarter,B30f:Full,B30f" "Quarter,B45f:Full,B45f" "Quarter,B60f:Full,B60f" \
+                     "Quarter,B30f:Full,B30f" "Quarter,B45f:Full,B45f" "Quarter,B60f:Full,B60f" "Quarter,B60f:Full,B30f" \
     --n-gpu-per-node 1 \
     --batch-size     1 \
     --nfe            2 \
@@ -402,7 +403,7 @@ results/{ckpt_name}/
 
 ## Quantitative Evaluation
 
-Evaluate image quality metrics across all 9 restoration tasks:
+Evaluate image quality metrics across all 10 restoration tasks:
 
 ```bash
 python evaluate_metrics.py \
